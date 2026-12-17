@@ -9,63 +9,73 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Sequence
 
-import cv2
-import numpy as np
-from skimage import restoration
+import cv2 # OpenCV: import the main image-processing library
+import numpy as np # NumPy: import the math on image pixel data 
+from skimage import restoration # Import deblurring math for us to use
 
+# ====================== Settings for program/parameters =============================
 
 @dataclass
 class EnhanceParams:
-    xr: tuple[int, int] = (0, 100)
-    yr: tuple[int, int] = (0, 100)
-    upscale: int = 2
-    denoise: float = 3.0
+    # Crop the area, and record it as a percent of the image
+    xr: tuple[int, int] = (0, 100) # left to right range
+    yr: tuple[int, int] = (0, 100) # top to bottom range
+    
+    upscale: int = 2 # upscale variables
+    denoise: float = 3.0 # Noise removal strength
+    # Parameters and settings for Brightness & Contrast
     auto_gamma: bool = True
     gamma: float = 1.0
     brightness: int = 0
     contrast: float = 1.0
     clahe: float = 2.0
+    # Parameters for Deblurring 
     deblur: str = "Richardson-Lucy"
     blur_type: str = "Motion"
     blur_size: float = 9.0
     angle: float = 0.0
     iters: int = 15
     balance: float = 0.05
+    # Sharpening Parameters
     sharpen: float = 0.5
     radius: float = 1.5
 
     def to_dict(self) -> dict[str, Any]:
+        # Convert the settings into a dictionary for us to call 
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "EnhanceParams":
+        # Create the parameter settings such that these are the defaults and that the settings
+        # Are safe when manually modified
         xr = data.get("xr", (0, 100))
         yr = data.get("yr", (0, 100))
         x0, x1 = int(xr[0]), int(xr[1])
         y0, y1 = int(yr[0]), int(yr[1])
-        if x0 > x1:
+        if x0 > x1: # Swap in case user enters values backwards
             x0, x1 = x1, x0
         if y0 > y1:
             y0, y1 = y1, y0
         x0, x1 = max(0, min(99, x0)), max(1, min(100, x1))
         y0, y1 = max(0, min(99, y0)), max(1, min(100, y1))
+        # Conditional check to make sure the image is valid
         if x1 <= x0:
             x1 = min(100, x0 + 1)
         if y1 <= y0:
             y1 = min(100, y0 + 1)
-
+        # --- Upscale: only 1x to 4x is allowed ---
         upscale = int(data.get("upscale", 2))
         if upscale not in (1, 2, 3, 4):
             upscale = max(1, min(4, upscale))
-
+        # --- Deblur method: fall back to the default if the name isn't recognized ---
         deblur = str(data.get("deblur", "Richardson-Lucy"))
         if deblur not in ("None", "Richardson-Lucy", "Wiener"):
             deblur = "Richardson-Lucy"
-
+        # --- Blur type: fall back to Motion if the name isn't recognized ---
         blur_type = str(data.get("blur_type", "Motion"))
         if blur_type not in ("Motion", "Gaussian", "Disk (defocus)"):
             blur_type = "Motion"
-
+        # --- Everything else: keep each number within its safe minimum and maximum ---
         return cls(
             xr=(x0, x1),
             yr=(y0, y1),
@@ -88,7 +98,7 @@ class EnhanceParams:
 
 
 # ---------- Point spread functions (a model of HOW the image got blurred) ----------
-
+# ---------- Blur Models that help describe what the blur looks like ----------------
 
 def motion_psf(length: float, angle_deg: float) -> np.ndarray:
     """Straight-line motion blur PSF (camera shake, moving vehicle)."""
@@ -135,8 +145,7 @@ def make_psf(p: dict[str, Any]) -> np.ndarray:
     return disk_psf(max(s / 2.0, 1.0))
 
 
-# ---------- Deconvolution ----------
-
+# ---------- Deconvolution || methods to actually deblur the images ----------
 
 def deconvolve(
     ch: np.ndarray, psf: np.ndarray, method: str, iters: int, balance: float
@@ -169,8 +178,7 @@ def deblur_bgr(
     return cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
 
 
-# ---------- Pipeline steps ----------
-
+# ---------- Pipeline steps before executing the deblur process (Brightness Adjustment and sharpening) ----------
 
 def crop_resize(
     img: np.ndarray, p: dict[str, Any], interp: int = cv2.INTER_LANCZOS4
@@ -232,7 +240,6 @@ def sharpness(img: np.ndarray) -> float:
     return float(
         cv2.Laplacian(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
     )
-
 
 def sweep_motion_grid(
     img: np.ndarray,
